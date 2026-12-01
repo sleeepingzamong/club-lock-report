@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>동시 신청 막기 보고서</title>
+  <style>
+    body { margin: 0; padding: 32px 16px; font-family: "Pretendard", "Noto Sans KR", sans-serif; background: #f3f1fb; color: #1f1d2b; line-height: 1.7; }
+    main { max-width: 760px; margin: 0 auto; }
+    section { background: #fff; border-radius: 16px; padding: 20px 24px; margin-bottom: 18px; box-shadow: 0 6px 20px rgba(40, 20, 120, 0.06); }
+    h1 { margin: 0 0 4px; }
+    h2 { margin-top: 0; font-size: 19px; color: #6c4cf1; }
+    .btn { display: inline-block; padding: 10px 18px; border-radius: 10px; background: #6c4cf1; color: #fff; text-decoration: none; font-weight: 700; }
+    .compare { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .compare img { width: 100%; border: 1px solid #e4e1ef; border-radius: 10px; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { border: 1px solid #e4e1ef; padding: 8px; text-align: left; vertical-align: top; }
+    th { background: #ece7fe; }
+    pre { background: #1f1d2b; color: #f3f1fb; padding: 14px; border-radius: 10px; overflow-x: auto; font-size: 13px; }
+    @media (max-width: 600px) { .compare { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <main>
+    <section>
+      <h1>🎯 동아리 신청 : 동시 신청 막기 보고서</h1>
+      <p>작성자 : 코딩하는감자</p>
+      <a class="btn" href="https://script.google.com/macros/s/AKfycbzQvMB_2t2pwvA-Gz6KY8HnhgYhx8phBJ2FxJwtapH2wYQJ82qz05Y-Mt3QrJnSyoEF/exec" target="_blank">내 동아리 신청 서비스 열기</a>
+    </section>
+
+    <section>
+      <h2>1. 무슨 문제가 있었나?</h2>
+      <p>5명이 동시에 신청해서 다 같이 시트를 확인했는데, 그때는 아직 아무도 저장을 안 해서 다들 자리가 있다고 나왔다. 그리고 3초 쉬는 동안 다른 사람이 저장한 건 다시 확인 안 하고 그냥 저장해버려서 5명이 다 들어갔다.</p>
+      <p>이 문제를 부르는 용어 : 경쟁 상태 (레이스 컨디션)</p>
+    </section>
+
+    <section>
+      <h2>2. 해결 아이디어</h2>
+      <p>옷가게 탈의실처럼, 한 사람이 안에서 옷 갈아입는 동안 다른 사람은 밖에서 기다리고, 그 사람이 나와야 다음 사람이 들어간다.</p>
+    </section>
+
+    <section>
+      <h2>3. 코드로는 이렇게</h2>
+      <pre><code>function applyClub(form) {
+  // (1) 입력값 검사 — 시트를 읽지 않으므로 잠금 밖에서 해도 됨
+  const studentId = String(form.studentId || '').trim();
+  const name      = String(form.name || '').trim();
+  const clubName  = String(form.club || '').trim();
+
+  if (!/^\d{5}$/.test(studentId))          throw new Error('학번은 숫자 5자리로 입력하세요. (예: 20315)');
+  if (name.length &lt; 2 || name.length &gt; 10) throw new Error('이름은 2~10자로 입력하세요.');
+
+  // 동아리 시트(이름·정원)는 신청하는 동안 바뀌지 않으므로 잠금 밖에서 읽음
+  const club = readClubs_().find(c =&gt; c.name === clubName);
+  if (!club) throw new Error('없는 동아리입니다.');
+
+  // (2) 잠금 얻기 — 모든 사람이 함께 쓰는 '스크립트 잠금', 최대 10초 동안 차례를 기다림
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) {
+    throw new Error('지금 신청이 몰리고 있어요. 잠시 후 다시 신청해 주세요.');
+  }
+
+  try {
+    // (3) 읽기 + 확인 — 잠금 '안'에서 신청 시트를 새로 읽음
+    const applies = readApplies_();
+
+    const mine = applies.find(r =&gt; r[APPLY.STUDENT_ID] === studentId);
+    if (mine) throw new Error('이미 "' + mine[APPLY.CLUB] + '" 동아리에 신청했습니다. 한 사람은 한 동아리만 신청할 수 있어요.');
+
+    const count = applies.filter(r =&gt; r[APPLY.CLUB] === clubName).length;
+    if (count &gt;= club.capacity) throw new Error('"' + clubName + '" 동아리는 정원이 다 찼습니다.');
+
+    if (SLOW_MODE) Utilities.sleep(3000);            // 🔬 실험용 : 확인과 저장 사이를 일부러 벌림
+
+    // (4) 저장
+    const time = Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyy-MM-dd HH:mm:ss.SSS');
+    getSheet_(SHEET_APPLY).appendRow([time, studentId, toSafe_(name), clubName]);
+    SpreadsheetApp.flush();                          // 미뤄 둔 저장을 지금 바로 시트에 반영
+
+  } finally {
+    lock.releaseLock();                              // 성공해도, 오류가 나도 반드시 잠금을 풂
+  }
+
+  return getClubs();                                 // 잠금을 푼 뒤 최신 인원을 돌려줌
+}</code></pre>
+      <table>
+        <tr><th>코드</th><th>하는 일</th><th>없으면?</th></tr>
+        <tr><td>getScriptLock()</td><td>모든 사람이 같이 쓰는 잠금을 가져온다</td><td>잠금이 없어서 1단계처럼 정원이 넘친다</td></tr>
+        <tr><td>tryLock / waitLock</td><td>10초까지 내 차례를 기다린다. 못 얻으면 false</td><td>안 기다리고 그냥 진행해버린다</td></tr>
+        <tr><td>잠금 안에서 다시 읽기</td><td>앞사람이 저장한 것까지 최신으로 읽는다</td><td>예전 정보로 확인해서 잠금 걸어도 넘칠 수 있다</td></tr>
+        <tr><td>flush()</td><td>저장한 걸 바로 시트에 반영한다</td><td>다음 사람이 읽을 때 아직 저장된 게 안 보일 수도 있다</td></tr>
+        <tr><td>finally + releaseLock()</td><td>오류가 나도 무조건 잠금을 푼다</td><td>오류 났을 때 잠금이 바로 안 풀려서 뒷사람이 더 오래 기다린다</td></tr>
+      </table>
+    </section>
+
+    <section>
+      <h2>4. 실험 결과 : 잠금 전 vs 잠금 후</h2>
+      <div class="compare">
+        <figure><img src="before.png" alt="잠금 전 신청 시트"><figcaption>잠금 전 : 5명 저장</figcaption></figure>
+        <figure><img src="after.png" alt="잠금 후 신청 시트"><figcaption>잠금 후 : 3명 저장</figcaption></figure>
+      </div>
+      <p>잠금으로 얻은 것 / 잃은 것 : 정원이 안 넘친다 / 한 명씩 차례로 하니까 느려진다</p>
+    </section>
+
+    <section>
+      <h2>5. 화면과 서버의 역할</h2>
+      <p>화면에 보이는 남은 자리는 마지막으로 불러왔을 때 숫자라서, 다른 사람이 신청해도 새로고침 안 하면 안 바뀐다. busy는 내 탭에만 있는 거라 다른 탭이나 다른 폰에서 보내는 건 못 막는다. 그래서 신청에 실패하면 loadClubs()로 최신 숫자를 다시 보여준다. 결국 최종 결정은 서버에서 한다. 서버는 시트를 직접 보고 한 명씩 확인하니까.</p>
+    </section>
+
+    <section>
+      <h2>6. AI 활용 기록</h2>
+      <p><b>도움이 된 프롬프트 1</b> : 정원이 3명인데 5명이 동시에 신청하니까 5명 다 저장됐어 왜 이런거야? 이런 문제 부르는 용어도 알려줘 (applyClub 코드 붙여넣음)<br>왜 좋았나 : 코드를 같이 보내니까 내 코드에서 어디가 문제인지 줄을 짚어서 알려줬다.</p>
+      <p><b>도움이 된 프롬프트 2</b> : 구글 앱스 스크립트 쓰고 있어. 아래 applyClub을 LockService로 한 번에 한 명씩 되게 고쳐줘. 조건은 스크립트 잠금 쓰기, 10초 정도 기다리고 안 되면 오류 내기, 신청 시트 읽기랑 정원 확인, 중복 확인, 저장 전부 잠금 안에 넣기, 저장하고 flush 한 다음 잠금 풀기, 오류 나도 잠금 꼭 풀기, SLOW_MODE 줄은 그대로 두기 (applyClub 코드 붙여넣음)<br>왜 좋았나 : 조건을 자세하게 써서 한번에 원하는 코드가 나왔다.</p>
+      <p><b>AI 코드에서 고친 부분</b> : 고친 건 없다. 조건 6개 다 맞는지 하나씩 확인해봤는데 다 맞았다.</p>
+    </section>
+  </main>
+</body>
+</html>
